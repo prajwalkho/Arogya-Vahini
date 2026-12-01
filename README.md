@@ -390,8 +390,8 @@ erDiagram
 
 ## 10. Screenshots and Demo
 
-- **Live Preview URL**: [https://ais-pre-rgv6lenyrkssaghihn3blk-398841184659.asia-east1.run.app](https://ais-pre-rgv6lenyrkssaghihn3blk-398841184659.asia-east1.run.app)
-- **GitHub Repository**: `[Add your GitHub repository URL here]`
+- **Live Preview URL**: [https://arogya-vahini.ai.studio/](https://arogya-vahini.ai.studio/)
+- **GitHub Repository**: `[https://github.com/prajwalkho]`
 
 ### Application Screenshots *(Placeholders)*
 | View | Placeholder Path | Description |
