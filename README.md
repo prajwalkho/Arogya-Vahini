@@ -11,6 +11,8 @@ A full-stack digital healthcare referral registry, QR-token health vault, and SQ
 
 ---
 
+Project Links:  [Live Website:](https://arogya-vahini.ai.studio/)
+
 ## Table of Contents
 
 - [1. Project Introduction](#1-project-introduction)
@@ -494,9 +496,9 @@ Contributions are welcome! Follow these steps to submit a change:
 ## 15. License and Author
 
 ### License
-- **License**: `[Not yet specified — add a LICENSE file (e.g., MIT) to the repository root]`
+- **License**: `[ MIT LICENSE file ]`
 
 ### Author
 - **Email**: `prajwalkhot39@gmail.com`
-- **GitHub**: `[Add your GitHub profile URL]`
-- **LinkedIn**: `[Add your LinkedIn profile URL]`
+- **GitHub**: `https://github.com/prajwalkho`
+- **LinkedIn**: `www.linkedin.com/in/prajwal-p-khot`
