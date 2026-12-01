@@ -1,0 +1,283 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated clinician or coordinator account profile linked to Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "Admin Role Marker",
+      "description": "Server-managed administrator role assignment keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "Patient": {
+      "title": "Patient",
+      "description": "Registered rural healthcare patient profile with demographics and clinical summary.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "age": {
+          "type": "integer"
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["Male", "Female", "Other"],
+          "maxLength": 16
+        },
+        "contact": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "bloodGroup": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "allergies": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "chronicConditions": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "emergencyContact": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "vitals": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "abhaId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "age", "gender", "contact", "address", "createdAt", "updatedAt"]
+    },
+    "HealthRecord": {
+      "title": "Health Record",
+      "description": "Clinical encounter note, prescription, and diagnostic reports attached to a patient.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "doctorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "diagnosis": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "prescription": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "reports": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "patientId", "doctorId", "diagnosis", "prescription", "reports", "createdAt"]
+    },
+    "Referral": {
+      "title": "Hospital Referral",
+      "description": "Digital patient referral token linking a rural PHC to a specialist hospital.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "fromHospital": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "toHospital": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "completed"],
+          "maxLength": 20
+        },
+        "token": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "patientId", "patientName", "fromHospital", "toHospital", "reason", "status", "token", "createdAt", "updatedAt"]
+    },
+    "ReferralHistory": {
+      "title": "Referral Status History",
+      "description": "Immutable status transition audit entry under a referral document.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referralId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "completed"],
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "referralId", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated clinician/user profiles isolated to the owner or admin."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Admin role markers managed outside client SDKs."
+    },
+    "/patients/{patientId}": {
+      "schema": { "$ref": "#/entities/Patient" },
+      "description": "Patient demographic and clinical dossier documents owned by the registering clinician."
+    },
+    "/patients/{patientId}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/HealthRecord" },
+      "description": "Medical history records subcollection guarded by parent patient ownership."
+    },
+    "/referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/Referral" },
+      "description": "Hospital referral passes referencing an existing patient owned by the user."
+    },
+    "/referrals/{referralId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/ReferralHistory" },
+      "description": "Immutable referral audit log entries."
+    }
+  }
+}

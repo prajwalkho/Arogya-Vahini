@@ -5,6 +5,13 @@ export interface Patient {
   gender: string;
   contact: string;
   address: string;
+  blood_group?: string;
+  allergies?: string;
+  chronic_conditions?: string;
+  emergency_contact?: string;
+  vitals?: string;
+  abha_id?: string;
+  notes?: string;
   created_at: string;
 }
 
@@ -37,6 +44,24 @@ export interface ReferralHistory {
   referral_id: string;
   status: string;
   created_at: string;
+}
+
+export interface PatientReferralWithHistory extends Referral {
+  history: ReferralHistory[];
+}
+
+export interface PatientDossier {
+  patient: Patient;
+  records: HealthRecord[];
+  referrals: PatientReferralWithHistory[];
+  summary: {
+    totalRecords: number;
+    totalReferrals: number;
+    pendingReferrals: number;
+    completedReferrals: number;
+    lastVisitAt: string | null;
+    hospitalsVisited: string[];
+  };
 }
 
 export type SearchEntityType = 'all' | 'patients' | 'referrals' | 'records';
@@ -107,4 +132,70 @@ export interface SearchSuggestion {
   label: string;
   sublabel: string;
   href: string;
+}
+
+export interface AnalyticsParams {
+  days?: '7' | '30' | '90' | 'all';
+  hospital?: string;
+  gender?: 'all' | 'Male' | 'Female' | 'Other';
+}
+
+export interface AnalyticsResponse {
+  filters: {
+    days: string;
+    hospital: string;
+    gender: string;
+    availableHospitals: string[];
+  };
+  kpis: {
+    totalPatients: number;
+    totalReferrals: number;
+    pendingReferrals: number;
+    completedReferrals: number;
+    completionRate: number;
+    totalRecords: number;
+    avgTurnaroundHours: number | null;
+    uniqueHospitals: number;
+    uniqueVillages: number;
+  };
+  byHospital: Array<{
+    hospital: string;
+    total: number;
+    pending: number;
+    completed: number;
+    completionRate: number;
+  }>;
+  topDiagnoses: Array<{
+    diagnosis: string;
+    count: number;
+    sharePercent: number;
+  }>;
+  topReasons: Array<{
+    reason: string;
+    count: number;
+  }>;
+  ageDistribution: Array<{
+    bucket: string;
+    total: number;
+    male: number;
+    female: number;
+    other: number;
+  }>;
+  genderDistribution: Array<{
+    gender: string;
+    count: number;
+    percent: number;
+  }>;
+  dailyTrend: Array<{
+    date: string;
+    patients: number;
+    referrals: number;
+    completed: number;
+  }>;
+  topVillages: Array<{
+    village: string;
+    patientCount: number;
+    referralCount: number;
+  }>;
+  queryTimeMs: number;
 }

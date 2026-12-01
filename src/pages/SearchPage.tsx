@@ -28,9 +28,9 @@ const SAMPLE_QUERIES = [
   'Diabetes',
   'District General',
   'Anemia',
-  'Village 12',
+  'Village 5',
   'Bronchitis',
-  'Aarav',
+  'Sukanya',
 ];
 
 const PAGE_SIZE = 25;

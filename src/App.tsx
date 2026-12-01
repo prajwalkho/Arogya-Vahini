@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { BrowserRouter, Routes, Route, Link, NavLink, useNavigate, useParams } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { BrowserRouter, Routes, Route, Link, NavLink, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { 
   Activity, 
   Users, 
@@ -24,21 +24,48 @@ import {
   ShieldCheck,
   ArrowUpRight,
   TrendingUp,
-  Camera
+  Camera,
+  BarChart3,
+  FileDown,
+  Edit3,
+  AlertTriangle,
+  HeartPulse,
+  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+  LogIn,
+  CloudUpload,
+  FileText,
+  FileSpreadsheet,
+  FileJson,
+  Download
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Html5QrcodeScanner } from 'html5-qrcode';
+import { Html5QrcodeScanner, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { format } from 'date-fns';
 import { api } from './api';
-import { Patient, HealthRecord, Referral, ReferralHistory, SearchSuggestion } from './types';
+import { Patient, PatientDossier, HealthRecord, Referral, ReferralHistory, SearchSuggestion } from './types';
 import { SearchPage } from './pages/SearchPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 import { CommandSearch } from './components/CommandSearch';
 import { HighlightText } from './components/HighlightText';
+import { Barcode1D } from './components/Barcode1D';
+import { formatPatientBarcode, formatReferralBarcode, resolveScannedCode } from './utils/barcode';
+import { downloadReferralPdf } from './utils/pdfExport';
+import { exportPatientDossier, PatientExportFormat } from './utils/patientExport';
+import { useFirebase } from './context/FirebaseContext';
+import {
+  syncDossierToFirestore,
+  syncHealthRecordToFirestore,
+  syncPatientToFirestore,
+  syncReferralToFirestore,
+} from './lib/firestoreVault';
 
 // --- Components ---
 
 const Navbar = ({ onOpenSearch }: { onOpenSearch: () => void }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const { user, isAuthReady, signingIn, signInWithGoogle, signOut } = useFirebase();
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `px-1 py-2 text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
@@ -121,6 +148,39 @@ const Navbar = ({ onOpenSearch }: { onOpenSearch: () => void }) => {
           <Link to="/patients" onClick={() => setIsOpen(false)} className="block hover:bg-emerald-900 px-3 py-2 rounded-md text-sm font-medium">Patients</Link>
           <Link to="/referrals" onClick={() => setIsOpen(false)} className="block hover:bg-emerald-900 px-3 py-2 rounded-md text-sm font-medium">Referrals</Link>
           <Link to="/scan" onClick={() => setIsOpen(false)} className="block bg-emerald-600 hover:bg-emerald-500 px-3 py-2 rounded-md text-sm font-semibold mt-2">Scan Token</Link>
+          {isAuthReady && (
+            user ? (
+              <div className="pt-2 mt-2 border-t border-emerald-900 flex items-center justify-between px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-white truncate">{user.displayName || 'Clinician'}</p>
+                  <p className="text-xs text-emerald-200/80 truncate">{user.email}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setIsOpen(false);
+                    await signOut();
+                  }}
+                  className="px-3 py-1.5 rounded-md bg-emerald-900 text-xs font-semibold text-white hover:bg-emerald-800 shrink-0"
+                >
+                  Sign Out
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={async () => {
+                  setIsOpen(false);
+                  await signInWithGoogle();
+                }}
+                disabled={signingIn}
+                className="w-full text-left flex items-center gap-2 bg-emerald-900 hover:bg-emerald-800 px-3 py-2 rounded-md text-sm font-semibold mt-2"
+              >
+                <LogIn className="h-4 w-4 text-emerald-300" />
+                <span>{signingIn ? 'Signing In...' : 'Sign In with Google'}</span>
+              </button>
+            )
+          )}
         </div>
       )}
     </header>
@@ -224,35 +284,75 @@ const Dashboard = () => {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
-        <div className="bg-white p-6 rounded-2xl border border-slate-200">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => navigate('/patients')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              navigate('/patients');
+            }
+          }}
+          className="bg-white p-6 rounded-2xl border border-slate-200 hover:border-emerald-600 transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+        >
           <div className="flex items-center justify-between mb-4">
-            <div className="bg-emerald-50 p-2.5 rounded-xl">
+            <div className="bg-emerald-50 p-2.5 rounded-xl group-hover:bg-emerald-100 transition-colors">
               <Users className="h-5 w-5 text-emerald-700" />
             </div>
-            <span className="text-xs font-medium text-slate-500 inline-flex items-center gap-1">
+            <span className="text-xs font-medium text-slate-500 inline-flex items-center gap-1 group-hover:text-emerald-700 transition-colors">
               <TrendingUp className="h-3.5 w-3.5 text-emerald-700" />
               Registry
+              <ArrowUpRight className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100" />
             </span>
           </div>
           <p className="text-sm text-slate-500 font-medium">Total Patients</p>
           <h3 className="text-3xl font-bold text-slate-900 tabular-nums mt-1">{(stats?.totalPatients || 0).toLocaleString()}</h3>
         </div>
-        <div className="bg-white p-6 rounded-2xl border border-slate-200">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => navigate('/referrals?status=pending')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              navigate('/referrals?status=pending');
+            }
+          }}
+          className="bg-white p-6 rounded-2xl border border-slate-200 hover:border-blue-600 transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+        >
           <div className="flex items-center justify-between mb-4">
-            <div className="bg-blue-50 p-2.5 rounded-xl">
+            <div className="bg-blue-50 p-2.5 rounded-xl group-hover:bg-blue-100 transition-colors">
               <Hospital className="h-5 w-5 text-blue-700" />
             </div>
-            <span className="text-xs font-medium text-blue-700">Active Queue</span>
+            <span className="text-xs font-medium text-blue-700 inline-flex items-center gap-1">
+              Active Queue
+              <ArrowUpRight className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100" />
+            </span>
           </div>
           <p className="text-sm text-slate-500 font-medium">Pending Referrals</p>
           <h3 className="text-3xl font-bold text-slate-900 tabular-nums mt-1">{(stats?.activeReferrals || 0).toLocaleString()}</h3>
         </div>
-        <div className="bg-white p-6 rounded-2xl border border-slate-200">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => navigate('/referrals?status=completed')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              navigate('/referrals?status=completed');
+            }
+          }}
+          className="bg-white p-6 rounded-2xl border border-slate-200 hover:border-emerald-600 transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+        >
           <div className="flex items-center justify-between mb-4">
-            <div className="bg-emerald-50 p-2.5 rounded-xl">
+            <div className="bg-emerald-50 p-2.5 rounded-xl group-hover:bg-emerald-100 transition-colors">
               <ShieldCheck className="h-5 w-5 text-emerald-700" />
             </div>
-            <span className="text-xs font-medium text-slate-500">Archived Vault</span>
+            <span className="text-xs font-medium text-slate-500 inline-flex items-center gap-1 group-hover:text-emerald-700 transition-colors">
+              Archived Vault
+              <ArrowUpRight className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100" />
+            </span>
           </div>
           <p className="text-sm text-slate-500 font-medium">Completed Referrals</p>
           <h3 className="text-3xl font-bold text-slate-900 tabular-nums mt-1">{(stats?.completedReferrals || 0).toLocaleString()}</h3>
@@ -271,11 +371,15 @@ const Dashboard = () => {
               <h4 className="font-bold text-lg">New Patient</h4>
               <p className="text-emerald-100 text-sm mt-0.5">Register a new health vault</p>
             </Link>
-            <Link to="/search" className="bg-white text-slate-900 border border-slate-200 p-6 rounded-2xl hover:border-emerald-600 transition-colors group">
-              <Search className="h-7 w-7 mb-4 text-emerald-700 group-hover:scale-105 transition-transform" />
-              <h4 className="font-bold text-lg">Search Engine</h4>
-              <p className="text-slate-600 text-sm mt-0.5">Filter vaults, tokens & diagnoses</p>
-            </Link>
+            <button
+              type="button"
+              onClick={() => document.getElementById('analytics-section')?.scrollIntoView({ behavior: 'smooth' })}
+              className="bg-white text-slate-900 border border-slate-200 p-6 rounded-2xl hover:border-emerald-600 transition-colors group text-left cursor-pointer"
+            >
+              <BarChart3 className="h-7 w-7 mb-4 text-emerald-700 group-hover:scale-105 transition-transform" />
+              <h4 className="font-bold text-lg">Analyze Data</h4>
+              <p className="text-slate-600 text-sm mt-0.5">Hospital load, diagnoses & trends</p>
+            </button>
           </div>
         </div>
 
@@ -310,17 +414,32 @@ const Dashboard = () => {
           </div>
         </div>
       </div>
+
+      <AnalyticsPage embedded />
     </div>
   );
 };
 
 const ReferralList = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialStatus = searchParams.get('status');
   const [referrals, setReferrals] = useState<Referral[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'completed'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'completed'>(
+    initialStatus === 'pending' || initialStatus === 'completed' ? initialStatus : 'all'
+  );
   const [hospitalFilter, setHospitalFilter] = useState('all');
   const [visibleCount, setVisibleCount] = useState(24);
+
+  useEffect(() => {
+    const paramStatus = searchParams.get('status');
+    if (paramStatus === 'pending' || paramStatus === 'completed') {
+      setStatusFilter(paramStatus);
+    } else if (paramStatus === null) {
+      setStatusFilter('all');
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     let active = true;
@@ -390,7 +509,14 @@ const ReferralList = () => {
             <button
               key={status}
               type="button"
-              onClick={() => setStatusFilter(status)}
+              onClick={() => {
+                setStatusFilter(status);
+                if (status === 'all') {
+                  setSearchParams({});
+                } else {
+                  setSearchParams({ status });
+                }
+              }}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md capitalize transition-colors cursor-pointer ${
                 statusFilter === status
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -618,27 +744,46 @@ const PatientList = () => {
 
 const NewPatient = () => {
   const navigate = useNavigate();
+  const { user } = useFirebase();
+  const [showClinical, setShowClinical] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
     age: '',
     gender: 'Male',
     contact: '',
-    address: ''
+    address: '',
+    blood_group: '',
+    abha_id: '',
+    emergency_contact: '',
+    allergies: '',
+    chronic_conditions: '',
+    vitals: '',
+    notes: '',
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.createPatient({
-      ...formData,
-      age: parseInt(formData.age)
-    });
-    navigate('/patients');
+    setSubmitting(true);
+    try {
+      const created = await api.createPatient({
+        ...formData,
+        age: parseInt(formData.age, 10) || 0,
+      });
+      if (user?.emailVerified) {
+        await syncPatientToFirestore(user.uid, created);
+      }
+      navigate(`/patients/${created.id}`);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-8">
       <div className="bg-white p-8 rounded-2xl shadow-sm border border-emerald-100">
-        <h1 className="text-2xl font-bold text-gray-900 mb-6">Register New Patient</h1>
+        <h1 className="text-2xl font-bold text-gray-900 mb-2">Register New Patient</h1>
+        <p className="text-sm text-gray-500 mb-6">Create a digital patient Health Vault record with optional clinical profile & vitals.</p>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
@@ -656,6 +801,8 @@ const NewPatient = () => {
               <input 
                 required
                 type="number" 
+                min={0}
+                max={130}
                 className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-emerald-500 outline-none"
                 value={formData.age}
                 onChange={e => setFormData({...formData, age: e.target.value})}
@@ -688,14 +835,115 @@ const NewPatient = () => {
             <label className="block text-sm font-medium text-gray-700 mb-1">Address</label>
             <textarea 
               required
-              rows={3}
+              rows={2}
               className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-emerald-500 outline-none"
               value={formData.address}
               onChange={e => setFormData({...formData, address: e.target.value})}
             />
           </div>
-          <button type="submit" className="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold hover:bg-emerald-700 transition-colors">
-            Register Patient
+
+          <div className="pt-2 border-t border-gray-100">
+            <button
+              type="button"
+              onClick={() => setShowClinical((prev) => !prev)}
+              className="w-full flex items-center justify-between py-2 text-sm font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+            >
+              <span>Detailed Clinical Profile & Vitals (Optional)</span>
+              {showClinical ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+
+            {showClinical && (
+              <div className="mt-3 space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Blood Group</label>
+                    <select
+                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                      value={formData.blood_group}
+                      onChange={e => setFormData({ ...formData, blood_group: e.target.value })}
+                    >
+                      <option value="">Select blood group</option>
+                      <option value="O+">O+</option>
+                      <option value="O-">O-</option>
+                      <option value="A+">A+</option>
+                      <option value="A-">A-</option>
+                      <option value="B+">B+</option>
+                      <option value="B-">B-</option>
+                      <option value="AB+">AB+</option>
+                      <option value="AB-">AB-</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">ABHA / Health Card ID</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 91-1234-5678-9012"
+                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                      value={formData.abha_id}
+                      onChange={e => setFormData({ ...formData, abha_id: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Emergency Contact</label>
+                  <input
+                    type="text"
+                    placeholder="Guardian name & phone number"
+                    className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                    value={formData.emergency_contact}
+                    onChange={e => setFormData({ ...formData, emergency_contact: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Known Allergies</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Penicillin, Sulfa drugs, or None reported"
+                    className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                    value={formData.allergies}
+                    onChange={e => setFormData({ ...formData, allergies: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Chronic Conditions</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Hypertension, Type 2 Diabetes"
+                    className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                    value={formData.chronic_conditions}
+                    onChange={e => setFormData({ ...formData, chronic_conditions: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Baseline Vitals</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. BP 120/80 mmHg · Pulse 74 bpm · SpO2 98% · Weight 62 kg"
+                    className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                    value={formData.vitals}
+                    onChange={e => setFormData({ ...formData, vitals: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Clinical Care Notes</label>
+                  <textarea
+                    rows={2}
+                    placeholder="Care instructions or triage notes"
+                    className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                    value={formData.notes}
+                    onChange={e => setFormData({ ...formData, notes: e.target.value })}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold hover:bg-emerald-700 transition-colors disabled:opacity-60"
+          >
+            {submitting ? 'Registering Patient...' : 'Register Patient'}
           </button>
         </form>
       </div>
@@ -706,67 +954,337 @@ const NewPatient = () => {
 const PatientDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const [patient, setPatient] = useState<Patient | null>(null);
-  const [records, setRecords] = useState<HealthRecord[]>([]);
+  const { user, signInWithGoogle } = useFirebase();
+  const [dossier, setDossier] = useState<PatientDossier | null>(null);
   const [loading, setLoading] = useState(true);
   const [showRecordForm, setShowRecordForm] = useState(false);
   const [showReferralForm, setShowReferralForm] = useState(false);
+  const [showEditProfile, setShowEditProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [syncingCloud, setSyncingCloud] = useState(false);
+  const [cloudSaved, setCloudSaved] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [downloadedFormat, setDownloadedFormat] = useState<string | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    age: '',
+    gender: 'Male',
+    contact: '',
+    address: '',
+    blood_group: '',
+    abha_id: '',
+    emergency_contact: '',
+    allergies: '',
+    chronic_conditions: '',
+    vitals: '',
+    notes: '',
+  });
 
   useEffect(() => {
-    if (id) {
-      Promise.all([
-        api.getPatients().then(list => list.find(p => p.id === id)),
-        api.getPatientRecords(id)
-      ]).then(([p, r]) => {
-        if (p) setPatient(p);
-        setRecords(r);
-      }).finally(() => setLoading(false));
+    if (!exportMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [exportMenuOpen]);
+
+  const loadDossier = useCallback(async () => {
+    if (!id) return;
+    setLoading(true);
+    try {
+      const data = await api.getPatientDossier(id);
+      setDossier(data);
+    } catch {
+      setDossier(null);
+    } finally {
+      setLoading(false);
     }
   }, [id]);
 
-  if (loading) return <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-emerald-600"></div></div>;
-  if (!patient) return <div className="text-center py-12">Patient not found.</div>;
+  useEffect(() => {
+    loadDossier();
+  }, [loadDossier]);
+
+  const openEditModal = () => {
+    if (!dossier) return;
+    const p = dossier.patient;
+    setEditForm({
+      name: p.name || '',
+      age: String(p.age ?? ''),
+      gender: p.gender || 'Other',
+      contact: p.contact || '',
+      address: p.address || '',
+      blood_group: p.blood_group || '',
+      abha_id: p.abha_id || '',
+      emergency_contact: p.emergency_contact || '',
+      allergies: p.allergies || '',
+      chronic_conditions: p.chronic_conditions || '',
+      vitals: p.vitals || '',
+      notes: p.notes || '',
+    });
+    setShowEditProfile(true);
+  };
+
+  const handleExportDossier = (fmt: PatientExportFormat) => {
+    if (!dossier) return;
+    exportPatientDossier(dossier, fmt);
+    setExportMenuOpen(false);
+    setDownloadedFormat(fmt.toUpperCase());
+    setTimeout(() => setDownloadedFormat(null), 3000);
+  };
+
+  const handleSyncToCloud = async () => {
+    if (!dossier) return;
+    setSyncingCloud(true);
+    try {
+      let activeUser = user;
+      if (!activeUser) {
+        activeUser = await signInWithGoogle();
+      }
+      if (activeUser?.emailVerified) {
+        await syncDossierToFirestore(activeUser.uid, dossier);
+        setCloudSaved(true);
+        setTimeout(() => setCloudSaved(false), 3500);
+      }
+    } finally {
+      setSyncingCloud(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex justify-center py-12">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-emerald-600"></div>
+      </div>
+    );
+  }
+  if (!dossier) return <div className="text-center py-12 text-slate-600">Patient not found.</div>;
+
+  const { patient, records, referrals, summary } = dossier;
+  const patientPassUrl = `${window.location.origin}/patients/${patient.id}`;
+  const hasAlertAllergy =
+    Boolean(patient.allergies) &&
+    !/^(none|no\b|nil)/i.test(patient.allergies!.trim());
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-8">
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Patient Info Card */}
-        <div className="lg:col-span-1">
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-emerald-100 sticky top-24">
-            <div className="flex items-center space-x-4 mb-6">
-              <div className="bg-emerald-100 p-4 rounded-2xl">
-                <User className="h-8 w-8 text-emerald-600" />
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      {/* Top Dossier Header & Actions */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="space-y-1">
+          <Link
+            to="/patients"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800 mb-1"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Patients Directory</span>
+          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-bold text-slate-900">{patient.name}</h1>
+            <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+              {formatPatientBarcode(patient.id)}
+            </span>
+            {patient.blood_group && (
+              <span className="px-2.5 py-0.5 rounded-md text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                Blood: {patient.blood_group}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-500">
+            Patient UUID: <span className="font-mono">{patient.id}</span> · Registered {format(new Date(patient.created_at), 'PPP')}
+          </p>
+        </div>
+
+        <div ref={exportMenuRef} className="relative flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={openEditModal}
+            className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <Edit3 className="h-4 w-4 text-slate-500" />
+            <span>Edit Clinical Profile</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleSyncToCloud}
+            disabled={syncingCloud}
+            className="px-4 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+          >
+            {cloudSaved ? <Check className="h-4 w-4 text-emerald-700" /> : <CloudUpload className="h-4 w-4 text-emerald-700" />}
+            <span>{syncingCloud ? 'Syncing...' : cloudSaved ? 'Saved to Cloud' : 'Save to Cloud Vault'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setExportMenuOpen((open) => !open)}
+            aria-expanded={exportMenuOpen}
+            aria-haspopup="menu"
+            className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold flex items-center gap-2 transition-colors shadow-xs cursor-pointer"
+          >
+            {downloadedFormat ? (
+              <>
+                <Check className="h-4 w-4" />
+                <span>Downloaded {downloadedFormat}</span>
+              </>
+            ) : (
+              <>
+                <FileDown className="h-4 w-4" />
+                <span>Download Report</span>
+                <ChevronDown className={`h-4 w-4 transition-transform ${exportMenuOpen ? 'rotate-180' : ''}`} />
+              </>
+            )}
+          </button>
+
+          {exportMenuOpen && (
+            <div
+              role="menu"
+              aria-label="Download patient dossier in different formats"
+              className="absolute right-0 top-full mt-2 w-72 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-40"
+            >
+              <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100">
+                Choose Export Format
+              </div>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleExportDossier('pdf')}
+                className="w-full px-3.5 py-2.5 text-left hover:bg-emerald-50/70 flex items-start gap-3 transition-colors cursor-pointer"
+              >
+                <FileText className="h-4 w-4 text-emerald-700 mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold text-slate-900">PDF Dossier (.pdf)</p>
+                  <p className="text-[11px] text-slate-500">Full clinical dossier, barcode & medical history</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleExportDossier('excel')}
+                className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-start gap-3 transition-colors cursor-pointer"
+              >
+                <FileSpreadsheet className="h-4 w-4 text-blue-700 mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Excel Workbook (.xls)</p>
+                  <p className="text-[11px] text-slate-500">Multi-sheet profile, records & referrals</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleExportDossier('csv')}
+                className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-start gap-3 transition-colors cursor-pointer"
+              >
+                <Download className="h-4 w-4 text-slate-700 mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold text-slate-900">CSV Spreadsheet (.csv)</p>
+                  <p className="text-[11px] text-slate-500">Universal comma-separated table</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleExportDossier('json')}
+                className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-start gap-3 transition-colors cursor-pointer"
+              >
+                <FileJson className="h-4 w-4 text-amber-700 mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Clinical JSON (.json)</p>
+                  <p className="text-[11px] text-slate-500">Structured Health Vault data export</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleExportDossier('txt')}
+                className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-start gap-3 transition-colors cursor-pointer"
+              >
+                <ClipboardList className="h-4 w-4 text-purple-700 mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Text Summary (.txt)</p>
+                  <p className="text-[11px] text-slate-500">Lightweight printable clinical summary</p>
+                </div>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left Sidebar: Detailed Identity, Clinical Alerts & Scannable Pass */}
+        <div className="lg:col-span-1 space-y-6">
+          <div className="bg-white p-6 rounded-2xl shadow-xs border border-slate-200">
+            <div className="flex items-center space-x-3.5 mb-5">
+              <div className="bg-emerald-50 p-3.5 rounded-xl border border-emerald-100">
+                <User className="h-7 w-7 text-emerald-700" />
               </div>
               <div>
-                <h2 className="text-2xl font-bold text-gray-900">{patient.name}</h2>
-                <p className="text-emerald-600 font-medium">ID: {patient.id.slice(0, 8)}</p>
+                <h2 className="text-lg font-bold text-slate-900">Demographics & Identity</h2>
+                <p className="text-xs text-slate-500">Complete verified registration details</p>
               </div>
             </div>
-            <div className="space-y-4 text-sm">
-              <div className="flex items-center justify-between py-2 border-b border-gray-50">
-                <span className="text-gray-500">Age / Gender</span>
-                <span className="font-medium">{patient.age} / {patient.gender}</span>
+
+            <dl className="space-y-3 text-sm">
+              <div className="flex items-center justify-between py-2 border-b border-slate-100">
+                <dt className="text-slate-500">Age / Gender</dt>
+                <dd className="font-semibold text-slate-900">{patient.age} yrs · {patient.gender}</dd>
               </div>
-              <div className="flex items-center justify-between py-2 border-b border-gray-50">
-                <span className="text-gray-500">Contact</span>
-                <span className="font-medium">{patient.contact}</span>
+              <div className="flex items-center justify-between py-2 border-b border-slate-100">
+                <dt className="text-slate-500">Blood Group</dt>
+                <dd className="font-semibold text-slate-900">{patient.blood_group || 'Not recorded'}</dd>
               </div>
-              <div className="py-2">
-                <span className="text-gray-500 block mb-1">Address</span>
-                <span className="font-medium">{patient.address}</span>
+              <div className="flex items-center justify-between py-2 border-b border-slate-100">
+                <dt className="text-slate-500">Primary Contact</dt>
+                <dd className="font-semibold text-slate-900 font-mono text-xs">{patient.contact || 'N/A'}</dd>
               </div>
+              <div className="py-2 border-b border-slate-100">
+                <dt className="text-slate-500 text-xs mb-0.5">Emergency Contact</dt>
+                <dd className="font-medium text-slate-800">{patient.emergency_contact || 'Not recorded'}</dd>
+              </div>
+              <div className="py-2 border-b border-slate-100">
+                <dt className="text-slate-500 text-xs mb-0.5">ABHA / Health Card ID</dt>
+                <dd className="font-mono text-xs font-semibold text-slate-800">{patient.abha_id || 'Not linked'}</dd>
+              </div>
+              <div className="py-1">
+                <dt className="text-slate-500 text-xs mb-0.5">Residential Address</dt>
+                <dd className="font-medium text-slate-800">{patient.address || 'Not recorded'}</dd>
+              </div>
+            </dl>
+
+            <div className="mt-6 pt-5 border-t border-slate-100 flex flex-col items-center gap-3 text-center">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                Scannable Health Pass
+              </span>
+              <div className="bg-white p-2 rounded-xl border border-slate-200">
+                <QRCodeSVG value={patientPassUrl} size={104} includeMargin />
+              </div>
+              <Barcode1D value={formatPatientBarcode(patient.id)} height={40} barWidth={1.5} />
             </div>
-            <div className="mt-8 space-y-3">
+
+            <div className="mt-6 space-y-2.5">
               <button 
                 onClick={() => setShowRecordForm(true)}
-                className="w-full bg-emerald-600 text-white py-2 rounded-xl font-medium hover:bg-emerald-700 flex items-center justify-center space-x-2"
+                className="w-full bg-emerald-600 text-white py-2.5 rounded-xl font-semibold hover:bg-emerald-700 flex items-center justify-center space-x-2 cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
                 <span>Add Health Record</span>
               </button>
               <button 
                 onClick={() => setShowReferralForm(true)}
-                className="w-full bg-blue-600 text-white py-2 rounded-xl font-medium hover:bg-blue-700 flex items-center justify-center space-x-2"
+                className="w-full bg-blue-600 text-white py-2.5 rounded-xl font-semibold hover:bg-blue-700 flex items-center justify-center space-x-2 cursor-pointer"
               >
                 <Hospital className="h-4 w-4" />
                 <span>Refer Patient</span>
@@ -775,48 +1293,199 @@ const PatientDetails = () => {
           </div>
         </div>
 
-        {/* Records Timeline */}
-        <div className="lg:col-span-2">
-          <h3 className="text-xl font-bold text-gray-900 mb-6 flex items-center space-x-2">
-            <ClipboardList className="h-6 w-6 text-emerald-600" />
-            <span>Medical History Vault</span>
-          </h3>
-          
-          <div className="space-y-6">
-            {records.map(record => (
-              <div key={record.id} className="bg-white p-6 rounded-2xl shadow-sm border border-emerald-100">
-                <div className="flex justify-between items-start mb-4">
-                  <div className="flex items-center space-x-3">
-                    <div className="bg-emerald-50 p-2 rounded-lg">
-                      <Stethoscope className="h-5 w-5 text-emerald-600" />
+        {/* Right Main Content: Summary, Clinical Profile, Records & Referral History */}
+        <div className="lg:col-span-2 space-y-6">
+          {/* Summary KPI Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+            <div className="bg-white p-4 rounded-xl border border-slate-200">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Health Records</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{summary.totalRecords}</p>
+            </div>
+            <div className="bg-white p-4 rounded-xl border border-slate-200">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Total Referrals</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{summary.totalReferrals}</p>
+            </div>
+            <div className="bg-white p-4 rounded-xl border border-slate-200">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Completed</p>
+              <p className="text-2xl font-bold text-emerald-700 mt-1 tabular-nums">{summary.completedReferrals}</p>
+            </div>
+            <div className="bg-white p-4 rounded-xl border border-slate-200">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Last Activity</p>
+              <p className="text-sm font-bold text-slate-900 mt-2">
+                {summary.lastVisitAt ? format(new Date(summary.lastVisitAt), 'MMM d, yyyy') : 'N/A'}
+              </p>
+            </div>
+          </div>
+
+          {/* Clinical Alerts, Vitals & Care Notes */}
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <HeartPulse className="h-5 w-5 text-emerald-600" />
+                <span>Clinical Profile, Vitals & Alerts</span>
+              </h3>
+              <button
+                type="button"
+                onClick={openEditModal}
+                className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+              >
+                Update Details
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className={`p-4 rounded-xl border ${hasAlertAllergy ? 'bg-rose-50/70 border-rose-200' : 'bg-slate-50 border-slate-200'}`}>
+                <p className={`text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 ${hasAlertAllergy ? 'text-rose-700' : 'text-slate-500'}`}>
+                  {hasAlertAllergy && <AlertTriangle className="h-3.5 w-3.5" />}
+                  <span>Known Allergies</span>
+                </p>
+                <p className={`text-sm font-semibold mt-1 ${hasAlertAllergy ? 'text-rose-900' : 'text-slate-800'}`}>
+                  {patient.allergies || 'None reported'}
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Chronic Conditions</p>
+                <p className="text-sm font-semibold text-slate-800 mt-1">
+                  {patient.chronic_conditions || 'No chronic conditions recorded'}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-100">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Latest Recorded Vitals</p>
+              <p className="text-sm font-medium text-slate-800 mt-1">
+                {patient.vitals || 'No vitals recorded yet. Click "Update Details" to log BP, Pulse, Temp, SpO2, and Weight.'}
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Clinical Care Notes</p>
+              <p className="text-sm text-slate-700 mt-1 whitespace-pre-wrap">
+                {patient.notes || 'No clinical care notes added yet.'}
+              </p>
+            </div>
+          </div>
+
+          {/* Medical History Vault */}
+          <div className="space-y-4">
+            <h3 className="text-lg font-bold text-slate-900 flex items-center space-x-2">
+              <ClipboardList className="h-5 w-5 text-emerald-600" />
+              <span>Medical History Vault ({records.length})</span>
+            </h3>
+            
+            <div className="space-y-4">
+              {records.map(record => (
+                <div key={record.id} className="bg-white p-6 rounded-2xl shadow-xs border border-slate-200">
+                  <div className="flex flex-wrap justify-between items-start gap-2 mb-3">
+                    <div className="flex items-center space-x-3">
+                      <div className="bg-emerald-50 p-2 rounded-lg border border-emerald-100">
+                        <Stethoscope className="h-5 w-5 text-emerald-700" />
+                      </div>
+                      <div>
+                        <h4 className="font-bold text-slate-900">{record.diagnosis}</h4>
+                        <p className="text-xs text-slate-500">{format(new Date(record.created_at), 'PPP p')}</p>
+                      </div>
                     </div>
-                    <div>
-                      <h4 className="font-bold text-gray-900">{record.diagnosis}</h4>
-                      <p className="text-xs text-gray-400">{format(new Date(record.created_at), 'PPP p')}</p>
-                    </div>
+                    <span className="px-2.5 py-1 rounded-md text-xs font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                      Attending: {record.doctor_id || 'DOC-001'}
+                    </span>
+                  </div>
+                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-100">
+                    <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Prescription & Plan</p>
+                    <p className="text-sm text-slate-700 whitespace-pre-wrap">{record.prescription}</p>
+                    {record.reports && (
+                      <div className="mt-3 pt-3 border-t border-slate-200">
+                        <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider mb-1">Diagnostic Reports</p>
+                        <p className="text-xs text-slate-600">{record.reports}</p>
+                      </div>
+                    )}
                   </div>
                 </div>
-                <div className="bg-gray-50 p-4 rounded-xl">
-                  <p className="text-sm text-gray-600 whitespace-pre-wrap">{record.prescription}</p>
-                  {record.reports && (
-                    <div className="mt-3 pt-3 border-t border-gray-200">
-                      <p className="text-[10px] font-bold text-emerald-600 uppercase tracking-wider mb-1">Diagnostic Reports</p>
-                      <p className="text-xs text-gray-500">{record.reports}</p>
-                    </div>
-                  )}
+              ))}
+              {records.length === 0 && (
+                <div className="text-center py-10 bg-white rounded-2xl border border-dashed border-slate-200 text-slate-500 text-sm">
+                  No medical records found for this patient.
                 </div>
-              </div>
-            ))}
-            {records.length === 0 && (
-              <div className="text-center py-12 bg-white rounded-2xl border border-dashed border-emerald-200 text-gray-500">
-                No medical records found for this patient.
-              </div>
-            )}
+              )}
+            </div>
+          </div>
+
+          {/* Referral & Hospital Transfer History */}
+          <div className="space-y-4">
+            <h3 className="text-lg font-bold text-slate-900 flex items-center space-x-2">
+              <Hospital className="h-5 w-5 text-blue-600" />
+              <span>Hospital Referral History ({referrals.length})</span>
+            </h3>
+
+            <div className="space-y-4">
+              {referrals.map((ref) => {
+                const isDone = ref.status === 'completed';
+                return (
+                  <div key={ref.id} className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-900">{ref.from_hospital}</span>
+                          <ArrowRight className="h-4 w-4 text-slate-400" />
+                          <span className="font-bold text-blue-700">{ref.to_hospital}</span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-1">
+                          Issued {format(new Date(ref.created_at), 'PPP p')} · Barcode:{' '}
+                          <span className="font-mono font-semibold text-slate-700">{formatReferralBarcode(ref.token)}</span>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wider border ${
+                            isDone
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-amber-50 text-amber-700 border-amber-200'
+                          }`}
+                        >
+                          {ref.status}
+                        </span>
+                        <Link
+                          to={`/referrals/${ref.token}`}
+                          className="px-3 py-1 rounded-md text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors"
+                        >
+                          Open Pass
+                        </Link>
+                      </div>
+                    </div>
+
+                    <p className="text-sm text-slate-700 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-100">
+                      <span className="font-semibold text-slate-900">Reason: </span>
+                      {ref.reason}
+                    </p>
+
+                    {ref.history && ref.history.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 pt-1">
+                        <Clock className="h-3.5 w-3.5 text-slate-400" />
+                        {ref.history.map((h, idx) => (
+                          <span key={h.id} className="inline-flex items-center gap-1">
+                            <span className="font-semibold capitalize text-slate-700">{h.status}</span>
+                            <span>({format(new Date(h.created_at), 'MMM d, HH:mm')})</span>
+                            {idx < ref.history.length - 1 && <span className="text-slate-300">·</span>}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {referrals.length === 0 && (
+                <div className="text-center py-10 bg-white rounded-2xl border border-dashed border-slate-200 text-slate-500 text-sm">
+                  No hospital referrals have been issued for this patient.
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Modals */}
+      {/* Add Health Record Modal */}
       {showRecordForm && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
           <div className="bg-white w-full max-w-lg rounded-2xl p-8 shadow-2xl">
@@ -827,17 +1496,33 @@ const PatientDetails = () => {
             <form onSubmit={async (e) => {
               e.preventDefault();
               const target = e.target as any;
-              await api.createRecord({
+              const payload = {
                 patient_id: patient.id,
-                doctor_id: 'DOC-001',
+                doctor_id: target.doctor_id.value || 'DOC-001',
                 diagnosis: target.diagnosis.value,
                 prescription: target.prescription.value,
                 reports: target.reports.value
-              });
-              const updatedRecords = await api.getPatientRecords(patient.id);
-              setRecords(updatedRecords);
+              };
+              const createdRecord = await api.createRecord(payload);
+              if (user?.emailVerified) {
+                await syncPatientToFirestore(user.uid, patient);
+                await syncHealthRecordToFirestore(user.uid, patient.id, {
+                  id: createdRecord.id,
+                  patient_id: patient.id,
+                  doctor_id: payload.doctor_id,
+                  diagnosis: payload.diagnosis,
+                  prescription: payload.prescription,
+                  reports: payload.reports,
+                  created_at: createdRecord.created_at || new Date().toISOString(),
+                });
+              }
+              await loadDossier();
               setShowRecordForm(false);
             }} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Attending Doctor ID</label>
+                <input name="doctor_id" defaultValue="DOC-001" className="w-full px-4 py-2 rounded-xl border border-gray-200 outline-none focus:ring-2 focus:ring-emerald-500" />
+              </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Diagnosis</label>
                 <input name="diagnosis" required className="w-full px-4 py-2 rounded-xl border border-gray-200 outline-none focus:ring-2 focus:ring-emerald-500" />
@@ -856,6 +1541,7 @@ const PatientDetails = () => {
         </div>
       )}
 
+      {/* Create Referral Modal */}
       {showReferralForm && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
           <div className="bg-white w-full max-w-lg rounded-2xl p-8 shadow-2xl">
@@ -866,12 +1552,28 @@ const PatientDetails = () => {
             <form onSubmit={async (e) => {
               e.preventDefault();
               const target = e.target as any;
-              const { token } = await api.createReferral({
+              const toHospital = target.to_hospital.value;
+              const reason = target.reason.value;
+              const { id: referralId, token } = await api.createReferral({
                 patient_id: patient.id,
                 from_hospital: 'Rural PHC Center',
-                to_hospital: target.to_hospital.value,
-                reason: target.reason.value
+                to_hospital: toHospital,
+                reason
               });
+              if (user?.emailVerified) {
+                await syncPatientToFirestore(user.uid, patient);
+                await syncReferralToFirestore(user.uid, {
+                  id: referralId,
+                  patient_id: patient.id,
+                  patient_name: patient.name,
+                  from_hospital: 'Rural PHC Center',
+                  to_hospital: toHospital,
+                  reason,
+                  status: 'pending',
+                  token,
+                  created_at: new Date().toISOString(),
+                }, patient.name);
+              }
               navigate(`/referrals/${token}`);
             }} className="space-y-4">
               <div>
@@ -887,12 +1589,198 @@ const PatientDetails = () => {
           </div>
         </div>
       )}
+
+      {/* Edit Clinical Profile Modal */}
+      {showEditProfile && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4 overflow-y-auto">
+          <div className="bg-white w-full max-w-2xl rounded-2xl p-6 sm:p-8 shadow-2xl my-8 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-5">
+              <div>
+                <h3 className="text-xl font-bold text-slate-900">Edit Detailed Patient Profile</h3>
+                <p className="text-xs text-slate-500">Updates are saved immediately to the Health Vault and included in PDF exports.</p>
+              </div>
+              <button type="button" onClick={() => setShowEditProfile(false)}>
+                <X className="h-6 w-6 text-slate-500" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSavingProfile(true);
+                try {
+                  const updatedPatient = await api.updatePatient(patient.id, {
+                    ...editForm,
+                    age: parseInt(editForm.age, 10) || 0,
+                  });
+                  if (user?.emailVerified) {
+                    await syncPatientToFirestore(user.uid, updatedPatient);
+                  }
+                  await loadDossier();
+                  setShowEditProfile(false);
+                } finally {
+                  setSavingProfile(false);
+                }
+              }}
+              className="space-y-4"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+                  <input
+                    required
+                    value={editForm.name}
+                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Blood Group</label>
+                  <select
+                    value={editForm.blood_group}
+                    onChange={(e) => setEditForm({ ...editForm, blood_group: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                  >
+                    <option value="">Not recorded</option>
+                    <option value="O+">O+</option>
+                    <option value="O-">O-</option>
+                    <option value="A+">A+</option>
+                    <option value="A-">A-</option>
+                    <option value="B+">B+</option>
+                    <option value="B-">B-</option>
+                    <option value="AB+">AB+</option>
+                    <option value="AB-">AB-</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Age</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={130}
+                    required
+                    value={editForm.age}
+                    onChange={(e) => setEditForm({ ...editForm, age: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Gender</label>
+                  <select
+                    value={editForm.gender}
+                    onChange={(e) => setEditForm({ ...editForm, gender: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                  >
+                    <option>Male</option>
+                    <option>Female</option>
+                    <option>Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Primary Contact</label>
+                  <input
+                    value={editForm.contact}
+                    onChange={(e) => setEditForm({ ...editForm, contact: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">ABHA / Health Card ID</label>
+                  <input
+                    value={editForm.abha_id}
+                    onChange={(e) => setEditForm({ ...editForm, abha_id: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Emergency Contact</label>
+                  <input
+                    value={editForm.emergency_contact}
+                    onChange={(e) => setEditForm({ ...editForm, emergency_contact: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Residential Address</label>
+                <input
+                  value={editForm.address}
+                  onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Known Allergies</label>
+                  <input
+                    value={editForm.allergies}
+                    onChange={(e) => setEditForm({ ...editForm, allergies: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Chronic Conditions</label>
+                  <input
+                    value={editForm.chronic_conditions}
+                    onChange={(e) => setEditForm({ ...editForm, chronic_conditions: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Latest Recorded Vitals</label>
+                <input
+                  value={editForm.vitals}
+                  onChange={(e) => setEditForm({ ...editForm, vitals: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Clinical Care Notes</label>
+                <textarea
+                  rows={3}
+                  value={editForm.notes}
+                  onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowEditProfile(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold disabled:opacity-60 cursor-pointer"
+                >
+                  {savingProfile ? 'Saving...' : 'Save Clinical Profile'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
 
 const ReferralView = () => {
   const { token } = useParams();
+  const { user } = useFirebase();
   const [data, setData] = useState<{ referral: Referral; records: HealthRecord[]; history: ReferralHistory[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
@@ -901,7 +1789,12 @@ const ReferralView = () => {
 
   const fetchReferral = async () => {
     if (token) {
-      api.getReferralByToken(token).then(setData).finally(() => setLoading(false));
+      setLoading(true);
+      api
+        .getReferralByToken(token)
+        .then(setData)
+        .catch(() => setData(null))
+        .finally(() => setLoading(false));
     }
   };
 
@@ -910,10 +1803,17 @@ const ReferralView = () => {
   }, [token]);
 
   const handleComplete = async () => {
-    if (!token) return;
+    const resolvedToken = data?.referral.token || token;
+    if (!resolvedToken) return;
     setUpdating(true);
     try {
-      await api.updateReferralStatus(token, 'completed');
+      await api.updateReferralStatus(resolvedToken, 'completed');
+      if (user?.emailVerified && data?.referral) {
+        await syncReferralToFirestore(user.uid, {
+          ...data.referral,
+          status: 'completed',
+        });
+      }
       await fetchReferral();
     } catch (error) {
       console.error(error);
@@ -922,9 +1822,13 @@ const ReferralView = () => {
     }
   };
 
+  const referralUrl = data?.referral.token
+    ? `${window.location.origin}/referrals/${data.referral.token}`
+    : window.location.href;
+
   const copyToClipboard = () => {
     if (data?.referral.token) {
-      navigator.clipboard.writeText(data.referral.token);
+      navigator.clipboard.writeText(referralUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
@@ -935,7 +1839,7 @@ const ReferralView = () => {
     const shareData = {
       title: 'Patient Referral - Arogya-Vahini',
       text: `Referral for ${data.referral.patient_name} to ${data.referral.to_hospital}. Token: ${data.referral.token}`,
-      url: window.location.href,
+      url: referralUrl,
     };
 
     if (navigator.share) {
@@ -951,17 +1855,19 @@ const ReferralView = () => {
   };
 
   if (loading) return <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-emerald-600"></div></div>;
-  if (!data) return <div className="text-center py-12">Referral not found.</div>;
+  if (!data) return <div className="text-center py-12 text-gray-600">Referral not found.</div>;
 
   const isCompleted = data.referral.status === 'completed';
+  const referralBarcode = formatReferralBarcode(data.referral.token);
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8">
       <div className={`bg-white rounded-3xl shadow-xl border ${isCompleted ? 'border-emerald-200' : 'border-emerald-100'} overflow-hidden transition-colors duration-500`}>
         <div className={`${isCompleted ? 'bg-emerald-50 text-emerald-900 border-b border-emerald-100' : 'bg-emerald-600 text-white'} p-8 text-center transition-all duration-500`}>
-          <div className="relative inline-block mb-4">
-            <div className={`bg-white p-4 rounded-2xl shadow-sm ${isCompleted ? 'border border-emerald-100' : ''}`}>
-              <QRCodeSVG value={data.referral.token} size={150} />
+          <div className="relative inline-flex flex-col items-center gap-3 mb-4">
+            <div className={`bg-white p-4 rounded-2xl shadow-sm flex flex-col items-center gap-3 ${isCompleted ? 'border border-emerald-100' : ''}`}>
+              <QRCodeSVG value={referralUrl} size={150} includeMargin />
+              <Barcode1D value={referralBarcode} height={46} barWidth={1.7} />
             </div>
             <button
               onClick={copyToClipboard}
@@ -970,64 +1876,123 @@ const ReferralView = () => {
                   ? 'bg-emerald-500 text-white scale-110' 
                   : 'bg-white text-emerald-600 hover:bg-emerald-50 scale-100'
               }`}
-              title="Copy Token"
+              title="Copy Referral Link"
             >
               {copied ? <Check className="h-5 w-5" /> : <Copy className="h-5 w-5" />}
             </button>
           </div>
           <h1 className={`text-2xl font-bold ${isCompleted ? 'text-emerald-800' : 'text-white'}`}>
-            {isCompleted ? '✓ Referral Successfully Completed' : 'Secure Referral Token'}
+            {isCompleted ? '✓ Referral Successfully Completed' : 'Universal Referral QR & Barcode'}
           </h1>
-          <p className={`${isCompleted ? 'text-emerald-600' : 'opacity-80'} font-medium mt-1`}>
-            {isCompleted ? 'Patient records have been archived in the Health Vault.' : 'Scan this code at the referral hospital'}
+          <p className={`${isCompleted ? 'text-emerald-600' : 'opacity-85'} font-medium mt-1`}>
+            {isCompleted
+              ? 'Patient records have been archived in the Health Vault.'
+              : 'Scan with any phone camera, QR app, or 1D barcode scanner to open this record'}
           </p>
         </div>
         
         <div className={`p-8 ${isCompleted ? 'bg-emerald-50/30' : ''} transition-colors duration-500`}>
-          <div className="flex justify-between items-start mb-8">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 flex-1">
-              <div>
-                <h3 className={`text-sm font-bold ${isCompleted ? 'text-emerald-700' : 'text-emerald-600'} uppercase tracking-wider mb-4`}>Patient Information</h3>
-                <div className="space-y-2">
-                  <p className="text-xl font-bold">{data.referral.patient_name}</p>
-                  <p className="text-gray-500">{data.referral.age} years • {data.referral.gender}</p>
-                </div>
+          <div className="space-y-6 mb-8">
+            {/* Top Status & Action Bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200/80">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-lg text-xs font-bold uppercase tracking-wider border ${
+                    isCompleted
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      : 'bg-blue-50 text-blue-700 border-blue-200'
+                  }`}
+                >
+                  {isCompleted ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
+                  <span>{data.referral.status}</span>
+                </span>
+                <span className="px-3 py-1 rounded-lg text-xs font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                  {referralBarcode}
+                </span>
+                <span className="text-xs text-slate-500 tabular-nums">
+                  Issued {format(new Date(data.referral.created_at), 'MMM d, yyyy · HH:mm')}
+                </span>
               </div>
-              <div>
-                <h3 className={`text-sm font-bold ${isCompleted ? 'text-emerald-700' : 'text-emerald-600'} uppercase tracking-wider mb-4`}>Referral Details</h3>
-                <div className="space-y-2">
-                  <p className="font-bold">To: {data.referral.to_hospital}</p>
-                  <p className="text-gray-500">Reason: {data.referral.reason}</p>
-                  <div className="flex items-center space-x-2 mt-2">
-                    <span className={`px-4 py-1.5 rounded-full text-xs font-black uppercase tracking-widest border ${isCompleted ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-blue-100 text-blue-700 border-blue-200'}`}>
-                      {data.referral.status}
-                    </span>
-                  </div>
-                </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => downloadReferralPdf(data)}
+                  className="bg-white text-slate-700 border border-slate-200 px-4 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <FileDown className="h-4 w-4 text-emerald-700" />
+                  <span>Download PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  className="bg-white text-emerald-700 border border-emerald-200 px-4 py-2.5 rounded-xl text-sm font-semibold hover:bg-emerald-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Share2 className="h-4 w-4" />
+                  <span>Share</span>
+                </button>
+                {!isCompleted && (
+                  <button
+                    type="button"
+                    onClick={handleComplete}
+                    disabled={updating}
+                    className="bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold hover:bg-emerald-800 transition-colors inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    {updating ? (
+                      <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4" />
+                    )}
+                    <span>Mark Completed</span>
+                  </button>
+                )}
               </div>
             </div>
-            <div className="flex flex-col sm:flex-row gap-3">
-              <button 
-                onClick={handleShare}
-                className="bg-white text-emerald-600 border border-emerald-200 px-6 py-3 rounded-2xl font-bold hover:bg-emerald-50 transition-colors flex items-center justify-center space-x-2"
-              >
-                <Share2 className="h-5 w-5" />
-                <span>Share Referral</span>
-              </button>
-              {!isCompleted && (
-                <button 
-                  onClick={handleComplete}
-                  disabled={updating}
-                  className="bg-emerald-600 text-white px-6 py-3 rounded-2xl font-bold hover:bg-emerald-700 transition-colors flex items-center justify-center space-x-2 disabled:opacity-50"
-                >
-                  {updating ? (
-                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
-                  ) : (
-                    <CheckCircle2 className="h-5 w-5" />
-                  )}
-                  <span>Mark as Completed</span>
-                </button>
-              )}
+
+            {/* Structured Patient & Referral Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-5 flex flex-col justify-between gap-4">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <h3 className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <User className="h-3.5 w-3.5" />
+                      <span>Patient Information</span>
+                    </h3>
+                    <Link
+                      to={`/patients/${data.referral.patient_id}`}
+                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1"
+                    >
+                      <span>View Dossier</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                  <p className="text-xl font-bold text-slate-900">{data.referral.patient_name}</p>
+                  <p className="text-sm text-slate-600 mt-1 tabular-nums">
+                    {data.referral.age} years · {data.referral.gender}
+                  </p>
+                </div>
+                <div className="pt-3 border-t border-slate-200/70 text-xs text-slate-500 font-mono truncate">
+                  Patient ID: {data.referral.patient_id}
+                </div>
+              </div>
+
+              <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-5 space-y-3">
+                <h3 className="text-[11px] font-bold text-blue-700 uppercase tracking-wider flex items-center gap-1.5">
+                  <Hospital className="h-3.5 w-3.5" />
+                  <span>Transfer Route & Clinical Reason</span>
+                </h3>
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-semibold text-slate-700">
+                    {data.referral.from_hospital || 'Rural PHC Center'}
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-slate-400 shrink-0" />
+                  <span className="font-bold text-blue-700">{data.referral.to_hospital}</span>
+                </div>
+                <div className="bg-white border border-slate-200/80 rounded-xl px-3.5 py-2.5 text-sm text-slate-700">
+                  <span className="font-semibold text-slate-900">Reason: </span>
+                  {data.referral.reason}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1091,28 +2056,73 @@ const ReferralView = () => {
   );
 };
 
+const SUPPORTED_BARCODE_FORMATS = [
+  Html5QrcodeSupportedFormats.QR_CODE,
+  Html5QrcodeSupportedFormats.CODE_128,
+  Html5QrcodeSupportedFormats.CODE_39,
+  Html5QrcodeSupportedFormats.CODE_93,
+  Html5QrcodeSupportedFormats.EAN_13,
+  Html5QrcodeSupportedFormats.EAN_8,
+  Html5QrcodeSupportedFormats.UPC_A,
+  Html5QrcodeSupportedFormats.UPC_E,
+  Html5QrcodeSupportedFormats.ITF,
+  Html5QrcodeSupportedFormats.CODABAR,
+  Html5QrcodeSupportedFormats.DATA_MATRIX,
+  Html5QrcodeSupportedFormats.PDF_417,
+  Html5QrcodeSupportedFormats.AZTEC,
+];
+
 const ScanToken = () => {
   const navigate = useNavigate();
   const [token, setToken] = useState('');
+  const [scanError, setScanError] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isScanning) {
+      inputRef.current?.focus();
+    }
+  }, [isScanning]);
+
+  const handleDecodedPayload = useCallback(
+    (rawText: string) => {
+      const resolved = resolveScannedCode(rawText);
+      if (!resolved) {
+        setScanError('Unrecognized code format. Scan a valid Arogya-Vahini QR code, barcode (AV- / PAT-), or referral link.');
+        return false;
+      }
+      setScanError(null);
+      navigate(resolved.path);
+      return true;
+    },
+    [navigate]
+  );
 
   useEffect(() => {
     let scanner: Html5QrcodeScanner | null = null;
     if (isScanning) {
       scanner = new Html5QrcodeScanner(
         "reader",
-        { fps: 10, qrbox: { width: 250, height: 250 } },
+        {
+          fps: 10,
+          qrbox: { width: 260, height: 180 },
+          formatsToSupport: SUPPORTED_BARCODE_FORMATS,
+        },
         /* verbose= */ false
       );
       scanner.render(
         (decodedText) => {
           setToken(decodedText);
-          setIsScanning(false);
-          if (scanner) scanner.clear();
-          navigate(`/referrals/${decodedText}`);
+          if (handleDecodedPayload(decodedText)) {
+            setIsScanning(false);
+            if (scanner) {
+              scanner.clear().catch(() => {});
+            }
+          }
         },
-        (error) => {
-          // console.warn(error);
+        () => {
+          // Ignore per-frame decode misses
         }
       );
     }
@@ -1122,11 +2132,12 @@ const ScanToken = () => {
         scanner.clear().catch(error => console.error("Failed to clear scanner", error));
       }
     };
-  }, [isScanning, navigate]);
+  }, [isScanning, handleDecodedPayload]);
 
   const handleScan = (e: React.FormEvent) => {
     e.preventDefault();
-    if (token) navigate(`/referrals/${token}`);
+    if (!token.trim()) return;
+    handleDecodedPayload(token);
   };
 
   return (
@@ -1135,8 +2146,16 @@ const ScanToken = () => {
         <div className="bg-purple-100 p-6 rounded-full inline-block mb-6">
           <QrCode className="h-12 w-12 text-purple-600" />
         </div>
-        <h1 className="text-2xl font-bold text-gray-900 mb-2">Scan Referral Token</h1>
-        <p className="text-gray-500 mb-8">Enter the unique token ID or use a camera to scan the patient's referral QR code.</p>
+        <h1 className="text-2xl font-bold text-gray-900 mb-2">Universal Barcode & QR Scanner</h1>
+        <p className="text-gray-500 mb-8">
+          Scan any 1D barcode, QR code, or referral URL using your camera or a USB/Bluetooth barcode scanner.
+        </p>
+
+        {scanError && (
+          <div className="mb-5 px-4 py-3 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700 text-left">
+            {scanError}
+          </div>
+        )}
         
         {isScanning ? (
           <div className="space-y-4">
@@ -1152,11 +2171,16 @@ const ScanToken = () => {
           <div className="space-y-6">
             <form onSubmit={handleScan} className="space-y-4">
               <input 
+                ref={inputRef}
                 type="text" 
-                placeholder="Enter Token ID"
-                className="w-full px-6 py-4 rounded-2xl border border-gray-200 outline-none focus:ring-2 focus:ring-purple-500 text-center font-mono"
+                autoFocus
+                placeholder="Scan barcode or paste token / URL"
+                className="w-full px-5 py-4 rounded-2xl border border-gray-200 outline-none focus:ring-2 focus:ring-purple-500 text-center font-mono text-sm"
                 value={token}
-                onChange={e => setToken(e.target.value)}
+                onChange={e => {
+                  setToken(e.target.value);
+                  if (scanError) setScanError(null);
+                }}
               />
               <button type="submit" className="w-full bg-purple-600 text-white py-4 rounded-2xl font-bold hover:bg-purple-700 transition-colors">
                 Access Health Vault
@@ -1173,19 +2197,24 @@ const ScanToken = () => {
             </div>
 
             <button 
-              onClick={() => setIsScanning(true)}
+              onClick={() => {
+                setScanError(null);
+                setIsScanning(true);
+              }}
               className="w-full bg-white text-purple-600 border-2 border-purple-100 py-4 rounded-2xl font-bold hover:bg-purple-50 transition-all flex items-center justify-center space-x-2"
             >
               <Camera className="h-5 w-5" />
-              <span>Use Camera Scanner</span>
+              <span>Use Camera Scanner (QR & 1D Barcode)</span>
             </button>
           </div>
         )}
         
         <div className="mt-8 pt-8 border-t border-gray-100">
           <div className="bg-gray-50 p-4 rounded-2xl flex items-center space-x-3 text-left">
-            <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-            <p className="text-xs text-gray-500">Secure access granted only to authorized medical professionals.</p>
+            <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
+            <p className="text-xs text-gray-500">
+              Supports phone cameras, Google Lens, Code-128 / UPC / EAN barcodes, and USB hardware scanners.
+            </p>
           </div>
         </div>
       </div>
@@ -1227,6 +2256,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/search" element={<SearchPage />} />
+            <Route path="/analytics" element={<Navigate to="/" replace />} />
             <Route path="/patients" element={<PatientList />} />
             <Route path="/patients/new" element={<NewPatient />} />
             <Route path="/patients/:id" element={<PatientDetails />} />

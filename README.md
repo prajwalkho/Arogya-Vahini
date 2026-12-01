@@ -141,13 +141,23 @@ flowchart LR
 ```text
 .
 ├── .env.example                 # Environment variable template
-├── .gitignore                   # Git exclusions (node_modules, dist, .env*)
+├── .gitignore                   # Git exclusions (node_modules, dist, .env*, local DB, .vercel)
+├── .vscode/                     # One-click VS Code debug launch, tasks, settings & extensions
+│   ├── extensions.json
+│   ├── launch.json
+│   ├── settings.json
+│   └── tasks.json
+├── api/
+│   └── index.ts                 # Vercel Serverless Function entry point (/api/*)
+├── server/
+│   └── app.ts                   # Shared Express API, SQLite WAL/FTS5 setup & seed data
+├── server.ts                    # Local Node/Vite dev & production server entry point (:3000)
+├── vercel.json                  # Vercel build & SPA/API rewrite configuration
 ├── index.html                   # HTML entry point with SEO/OpenGraph metadata
 ├── metadata.json                # App metadata and camera permission declaration
 ├── package.json                 # Dependencies and npm scripts
 ├── tsconfig.json                # TypeScript compiler configuration
 ├── vite.config.ts               # Vite + Tailwind CSS v4 configuration
-├── server.ts                    # Express server, SQLite schema, seeder, FTS5 search & REST APIs
 ├── arogya_vahini.db             # Auto-generated SQLite database (created on first run)
 └── src/
     ├── main.tsx                 # React root mount point
@@ -201,28 +211,27 @@ cp .env.example .env
 ### Step 4: Database Configuration
 No manual database installation or migration command is required. On first launch, `server.ts` automatically creates `arogya_vahini.db` in the project root, enables SQLite WAL mode, initializes all tables and FTS5 virtual tables, and seeds sample records if fewer than 10 patients exist.
 
-### Step 5: Run the Application Locally (Frontend + Backend)
-Both the Express backend API and the Vite React frontend are served together on port `3000`:
+### Step 5: Run in VS Code (One-Click `F5`) or Terminal
+
+**Option A — VS Code One-Click Launch:**
+1. Open the repository folder in **Visual Studio Code**.
+2. Install recommended extensions when prompted (Tailwind CSS IntelliSense, ESLint, SQLite Viewer).
+3. Press **`F5`** (or open **Run and Debug** → **Run Full-Stack App (Dev Server)**). VS Code will start `npm run dev` and automatically open `http://localhost:3000` in your browser.
+4. You can also run **Terminal → Run Build Task** (`Ctrl+Shift+B`) to start the dev server, or run **Build Production Bundle** / **Type Check (tsc)** from **Terminal → Run Task**.
+
+**Option B — Terminal:**
 ```powershell
 npm run dev
 ```
-Open your browser and navigate to:
-- **App URL**: `http://localhost:3000`
+Open your browser and navigate to `http://localhost:3000`.
 
-### Step 6: Type-Check and Production Build (Optional Verification)
+### Step 6: Type-Check and Production Build
 ```powershell
 npm run lint
 npm run build
+npm start
 ```
-To run the compiled production build locally on **Windows (PowerShell)**:
-```powershell
-$env:NODE_ENV="production"
-npx tsx server.ts
-```
-On **macOS / Linux**:
-```bash
-NODE_ENV=production npx tsx server.ts
-```
+> `npm start` runs `tsx server.ts --prod` cross-platform on Windows (PowerShell/CMD), macOS, and Linux.
 
 ---
 
@@ -230,9 +239,11 @@ NODE_ENV=production npx tsx server.ts
 
 | Variable | Required | Purpose |
 | :--- | :--- | :--- |
+| `PORT` | No | Local Express + Vite server port (defaults to `3000`). |
+| `DATABASE_PATH` | No | Optional SQLite file path override. Defaults to `./arogya_vahini.db` locally and `/tmp/arogya_vahini.db` on Vercel. |
 | `GEMINI_API_KEY` | No *(reserved)* | Placeholder for Google Gemini API integration. Injected into `process.env.GEMINI_API_KEY` via `vite.config.ts`; not currently consumed by active features. |
 | `APP_URL` | No | Optional hosted application base URL (injected by cloud hosting environments such as Cloud Run / AI Studio). |
-| `NODE_ENV` | Production only | Set to `production` to serve static assets from `dist/` instead of Vite dev middleware. |
+| `NODE_ENV` | Production only | Set to `production` to serve static assets from `dist/` instead of Vite dev middleware (also triggered by `--prod`). |
 | `DISABLE_HMR` | Optional | Set to `true` in `vite.config.ts` environments where Vite HMR should be disabled. |
 
 ### `.env.example` Template
@@ -246,6 +257,12 @@ GEMINI_API_KEY="MY_GEMINI_API_KEY"
 # AI Studio automatically injects this at runtime with the Cloud Run service URL.
 # Used for self-referential links, OAuth callbacks, and API endpoints.
 APP_URL="MY_APP_URL"
+
+# PORT: Local Express + Vite server port (defaults to 3000)
+PORT=3000
+
+# DATABASE_PATH: Optional SQLite file path override (defaults to ./arogya_vahini.db locally, /tmp/arogya_vahini.db on Vercel)
+# DATABASE_PATH="./arogya_vahini.db"
 ```
 
 ---
@@ -405,19 +422,38 @@ erDiagram
 
 ## 12. Deployment
 
-This application runs as a single full-stack Node.js service (`server.ts`) that serves both the `/api/*` backend and the Vite-built React frontend (`dist/`).
+### Option A — Deploy to Vercel (Recommended)
+This repository is preconfigured for Vercel via `vercel.json` and `api/index.ts`:
+- Static React assets are built to `dist/` using `npm run build`.
+- All `/api/*` requests are routed to the Express serverless function at `api/index.ts`.
+- All client routes (`/search`, `/patients`, `/referrals/:token`, `/scan`) rewrite cleanly to `/index.html`.
+- SQLite automatically writes to `/tmp/arogya_vahini.db` on Vercel and seeds demo records on cold start.
 
+**Deploy via Vercel CLI:**
+```powershell
+npm i -g vercel
+vercel
+vercel --prod
+```
+
+**Deploy via GitHub + Vercel Dashboard:**
+1. Push your repository to GitHub.
+2. Go to [vercel.com/new](https://vercel.com/new) and import the repository.
+3. Keep the default detected settings (`vercel.json` automatically configures `npm run build` and `dist`).
+4. Click **Deploy**.
+
+> **Persistence Note for Vercel:** Because serverless `/tmp` storage is ephemeral across cold starts, new records created on Vercel reset when a serverless container recycles. For permanent multi-instance cloud persistence, connect a hosted database (e.g., PostgreSQL / Cloud SQL / Turso) or deploy `server.ts` on a persistent container host.
+
+### Option B — Deploy Full-Stack Node Server (Cloud Run / Render / Railway / VPS)
 1. **Build the frontend bundle**:
    ```bash
    npm run build
    ```
 2. **Start the production Express server**:
    ```bash
-   NODE_ENV=production npx tsx server.ts
+   npm start
    ```
-   *(Optional improvement: add `"start": "NODE_ENV=production tsx server.ts"` or a compiled server script to `package.json` for PaaS platforms that automatically invoke `npm start`.)*
-3. **Database Hosting Note**: `better-sqlite3` writes to a local file (`arogya_vahini.db`) on disk. When deploying to containerized platforms such as **Google Cloud Run**, **Render**, or **Railway**, attach a persistent volume at the working directory or migrate the persistence layer to a managed database (e.g., PostgreSQL / Cloud SQL) so data persists across container restarts.
-4. **Environment Variables**: Configure `NODE_ENV=production` and any future secrets (`GEMINI_API_KEY`, `APP_URL`) in your hosting provider's environment settings. Expose port `3000`.
+3. **Database Hosting Note**: Attach a persistent volume at the working directory (or set `DATABASE_PATH`) so `arogya_vahini.db` persists across restarts. Expose port `3000` (or set `PORT`).
 
 ---
 

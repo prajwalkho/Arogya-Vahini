@@ -1,11 +1,14 @@
 import {
   Patient,
+  PatientDossier,
   HealthRecord,
   Referral,
   ReferralHistory,
   SearchParams,
   SearchResponse,
   SearchSuggestion,
+  AnalyticsParams,
+  AnalyticsResponse,
 } from './types';
 
 const API_BASE = '/api';
@@ -14,7 +17,7 @@ export const api = {
   async getPatients(filters?: { q?: string; gender?: string }): Promise<Patient[]> {
     const params = new URLSearchParams();
     if (filters?.q) params.set('q', filters.q);
-    if (filters?.gender && filters.gender !== 'all') params.set('gender', filters.gender);
+    if (filters?.gender && filters?.gender !== 'all') params.set('gender', filters.gender);
     const qs = params.toString();
     const res = await fetch(`${API_BASE}/patients${qs ? `?${qs}` : ''}`);
     if (!res.ok) throw new Error('Failed to load patients');
@@ -24,8 +27,8 @@ export const api = {
   async getReferrals(filters?: { q?: string; status?: string; hospital?: string }): Promise<Referral[]> {
     const params = new URLSearchParams();
     if (filters?.q) params.set('q', filters.q);
-    if (filters?.status && filters.status !== 'all') params.set('status', filters.status);
-    if (filters?.hospital && filters.hospital !== 'all') params.set('hospital', filters.hospital);
+    if (filters?.status && filters?.status !== 'all') params.set('status', filters.status);
+    if (filters?.hospital && filters?.hospital !== 'all') params.set('hospital', filters.hospital);
     const qs = params.toString();
     const res = await fetch(`${API_BASE}/referrals${qs ? `?${qs}` : ''}`);
     if (!res.ok) throw new Error('Failed to load referrals');
@@ -69,17 +72,52 @@ export const api = {
     return res.json();
   },
 
+  async getAnalytics(filters?: AnalyticsParams): Promise<AnalyticsResponse> {
+    const params = new URLSearchParams();
+    if (filters?.days) params.set('days', filters.days);
+    if (filters?.hospital) params.set('hospital', filters.hospital);
+    if (filters?.gender && filters?.gender !== 'all') params.set('gender', filters.gender);
+    const qs = params.toString();
+    const res = await fetch(`${API_BASE}/analytics${qs ? `?${qs}` : ''}`);
+    if (!res.ok) throw new Error('Failed to load analytics');
+    return res.json();
+  },
+
   async createPatient(patient: Omit<Patient, 'id' | 'created_at'>): Promise<Patient> {
     const res = await fetch(`${API_BASE}/patients`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patient),
     });
+    if (!res.ok) throw new Error('Failed to create patient');
+    return res.json();
+  },
+
+  async getPatient(id: string): Promise<Patient> {
+    const res = await fetch(`${API_BASE}/patients/${encodeURIComponent(id)}`);
+    if (!res.ok) throw new Error('Patient not found');
+    return res.json();
+  },
+
+  async getPatientDossier(id: string): Promise<PatientDossier> {
+    const res = await fetch(`${API_BASE}/patients/${encodeURIComponent(id)}/dossier`);
+    if (!res.ok) throw new Error('Patient dossier not found');
+    return res.json();
+  },
+
+  async updatePatient(id: string, updates: Partial<Omit<Patient, 'id' | 'created_at'>>): Promise<Patient> {
+    const res = await fetch(`${API_BASE}/patients/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates),
+    });
+    if (!res.ok) throw new Error('Failed to update patient profile');
     return res.json();
   },
 
   async getPatientRecords(patientId: string): Promise<HealthRecord[]> {
-    const res = await fetch(`${API_BASE}/patients/${patientId}/records`);
+    const res = await fetch(`${API_BASE}/patients/${encodeURIComponent(patientId)}/records`);
+    if (!res.ok) throw new Error('Failed to load patient records');
     return res.json();
   },
 
@@ -102,17 +140,18 @@ export const api = {
   },
 
   async getReferralByToken(token: string): Promise<{ referral: Referral; records: HealthRecord[]; history: ReferralHistory[] }> {
-    const res = await fetch(`${API_BASE}/referrals/${token}`);
+    const res = await fetch(`${API_BASE}/referrals/${encodeURIComponent(token)}`);
     if (!res.ok) throw new Error('Referral not found');
     return res.json();
   },
 
   async updateReferralStatus(token: string, status: 'pending' | 'completed'): Promise<{ success: boolean }> {
-    const res = await fetch(`${API_BASE}/referrals/${token}/status`, {
+    const res = await fetch(`${API_BASE}/referrals/${encodeURIComponent(token)}/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status }),
     });
+    if (!res.ok) throw new Error('Failed to update referral status');
     return res.json();
   },
 };

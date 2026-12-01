@@ -1,0 +1,254 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'prajwalkhot39@gmail.com'
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPatient(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'age', 'gender', 'contact', 'address', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'name', 'age', 'gender', 'contact', 'address',
+          'bloodGroup', 'allergies', 'chronicConditions', 'emergencyContact',
+          'vitals', 'abhaId', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.age is int && data.age >= 0 && data.age <= 130 &&
+        data.gender in ['Male', 'Female', 'Other'] &&
+        data.contact is string && data.contact.size() <= 40 &&
+        data.address is string && data.address.size() <= 300 &&
+        (!('bloodGroup' in data) || (data.bloodGroup is string && data.bloodGroup.size() <= 10)) &&
+        (!('allergies' in data) || (data.allergies is string && data.allergies.size() <= 300)) &&
+        (!('chronicConditions' in data) || (data.chronicConditions is string && data.chronicConditions.size() <= 400)) &&
+        (!('emergencyContact' in data) || (data.emergencyContact is string && data.emergencyContact.size() <= 160)) &&
+        (!('vitals' in data) || (data.vitals is string && data.vitals.size() <= 300)) &&
+        (!('abhaId' in data) || (data.abhaId is string && data.abhaId.size() <= 40)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHealthRecord(data, patientId) {
+      return data.keys().hasAll(['ownerId', 'patientId', 'doctorId', 'diagnosis', 'prescription', 'reports', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'patientId', 'doctorId', 'diagnosis', 'prescription', 'reports', 'createdAt']) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.patientId) &&
+        data.patientId == patientId &&
+        data.doctorId is string && data.doctorId.size() >= 1 && data.doctorId.size() <= 64 &&
+        data.diagnosis is string && data.diagnosis.size() >= 1 && data.diagnosis.size() <= 300 &&
+        data.prescription is string && data.prescription.size() <= 2000 &&
+        data.reports is string && data.reports.size() <= 1000 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReferral(data) {
+      return data.keys().hasAll([
+          'ownerId', 'patientId', 'patientName', 'fromHospital', 'toHospital',
+          'reason', 'status', 'token', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'patientId', 'patientName', 'fromHospital', 'toHospital',
+          'reason', 'status', 'token', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.patientId) &&
+        data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 160 &&
+        data.fromHospital is string && data.fromHospital.size() >= 1 && data.fromHospital.size() <= 160 &&
+        data.toHospital is string && data.toHospital.size() >= 1 && data.toHospital.size() <= 160 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500 &&
+        data.status in ['pending', 'completed'] &&
+        isValidId(data.token) && data.token.size() >= 8 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReferralHistory(data, referralId) {
+      return data.keys().hasAll(['ownerId', 'referralId', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'referralId', 'status', 'createdAt']) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.referralId) &&
+        data.referralId == referralId &&
+        data.status in ['pending', 'completed'] &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // User profiles (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        (request.auth.uid == userId || isAdmin()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Server/console-managed admin markers
+    match /admins/{adminId} {
+      allow get: if isVerifiedUser() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list, write: if false;
+    }
+
+    // Patients collection
+    match /patients/{patientId} {
+      allow get: if isSignedIn() && isValidId(patientId) && (resource == null || existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(patientId) &&
+        isValidPatient(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(patientId) &&
+        isValidPatient(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'age', 'gender', 'contact', 'address',
+          'bloodGroup', 'allergies', 'chronicConditions', 'emergencyContact',
+          'vitals', 'abhaId', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(patientId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Medical records subcollection (Master Gate checks parent patient)
+      match /records/{recordId} {
+        allow get: if isSignedIn() &&
+          isValidId(patientId) &&
+          isValidId(recordId) &&
+          (get(/databases/$(database)/documents/patients/$(patientId)).data.ownerId == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedUser() &&
+          isValidId(patientId) &&
+          isValidId(recordId) &&
+          isValidHealthRecord(incoming(), patientId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/patients/$(patientId)) &&
+          get(/databases/$(database)/documents/patients/$(patientId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser() &&
+          isValidId(patientId) &&
+          isValidId(recordId) &&
+          isValidHealthRecord(incoming(), patientId) &&
+          (get(/databases/$(database)/documents/patients/$(patientId)).data.ownerId == request.auth.uid || isAdmin()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().patientId == existing().patientId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['doctorId', 'diagnosis', 'prescription', 'reports']);
+        allow delete: if isVerifiedUser() &&
+          isValidId(patientId) &&
+          isValidId(recordId) &&
+          (get(/databases/$(database)/documents/patients/$(patientId)).data.ownerId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // Referrals collection with terminal status locking
+    match /referrals/{referralId} {
+      allow get: if isSignedIn() && isValidId(referralId) && (resource == null || existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(referralId) &&
+        isValidReferral(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/patients/$(incoming().patientId)) &&
+        get(/databases/$(database)/documents/patients/$(incoming().patientId)).data.ownerId == request.auth.uid;
+      allow update: if isVerifiedUser() &&
+        isValidId(referralId) &&
+        isValidReferral(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().patientId == existing().patientId &&
+        incoming().token == existing().token &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(referralId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Referral status history subcollection (Master Gate + immutable audit trail)
+      match /history/{historyId} {
+        allow get: if isSignedIn() &&
+          isValidId(referralId) &&
+          isValidId(historyId) &&
+          (get(/databases/$(database)/documents/referrals/$(referralId)).data.ownerId == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedUser() &&
+          isValidId(referralId) &&
+          isValidReferralHistory(incoming(), referralId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/referrals/$(referralId)) &&
+          get(/databases/$(database)/documents/referrals/$(referralId)).data.ownerId == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
